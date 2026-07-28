@@ -11,10 +11,23 @@ so a desktop app is possible anyway.
 
 Grab the build for your system from [Releases](../../releases).
 
-**macOS**: unzip, drag `LetraTag Print.app` into Applications. On first launch right click
-the app, pick *Open*, then *Open* again in the dialog. The app is not signed with an Apple
-developer certificate, so a plain double click gets refused. macOS then asks once for
-Bluetooth access.
+**macOS**: the app is not notarised by Apple, so Gatekeeper blocks the first launch with
+*"Apple could not verify LetraTag Print.app is free of malware"*. Right clicking and
+picking *Open* no longer helps, Apple removed that path in macOS 15. Two ways through:
+
+*From the terminal, one line, installs and unblocks:*
+
+```sh
+cd ~/Downloads && unzip -q -o LetraTag-Print-macos.zip -d /Applications \
+  && xattr -dr com.apple.quarantine "/Applications/LetraTag Print.app"
+```
+
+*Without the terminal:* unzip, drag the app into Applications, double click it, dismiss the
+warning, then open **System Settings > Privacy & Security**, scroll to the bottom and click
+**Open Anyway** next to the message about the blocked app.
+
+Either way macOS then asks once for Bluetooth access. Notarisation would remove this step
+entirely but needs a paid Apple developer account.
 
 **Windows**: run `LetraTag-Print.exe`. SmartScreen shows a warning, click *More info*, then
 *Run anyway*. Needs Windows 10 build 16299 or newer for the Bluetooth stack.
