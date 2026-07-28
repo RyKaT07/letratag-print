@@ -7,7 +7,10 @@ on:
 
 jobs:
   build:
+    permissions:
+      contents: write  # needed to attach the binaries to a release
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: macos-14
