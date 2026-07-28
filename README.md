@@ -16,7 +16,7 @@ the app, pick *Open*, then *Open* again in the dialog. The app is not signed wit
 developer certificate, so a plain double click gets refused. macOS then asks once for
 Bluetooth access.
 
-**Windows**: run `LetraTag Print.exe`. SmartScreen shows a warning, click *More info*, then
+**Windows**: run `LetraTag-Print.exe`. SmartScreen shows a warning, click *More info*, then
 *Run anyway*. Needs Windows 10 build 16299 or newer for the Bluetooth stack.
 
 ## Use

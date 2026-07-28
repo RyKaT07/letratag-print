@@ -24,4 +24,5 @@ if sys.platform == "darwin":
     )
 else:
     # Windows: a single .exe to download and run, no folder next to it.
-    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="LetraTag Print", console=False)
+    # No space in the name, GitHub turns spaces into dots in release asset names.
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="LetraTag-Print", console=False)
