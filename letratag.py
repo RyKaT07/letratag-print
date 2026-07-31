@@ -7,7 +7,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 from dymo_bluetooth import Result, convert_image_to_canvas, discover_printers
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 HEIGHT = 30  # full printable height in pixels
 SIZES = {"s": 16, "m": 22, "l": 30}  # target text height in pixels
 MARGIN = 8  # blank margin on both ends (px)
@@ -45,59 +45,108 @@ def font(px):
     raise RuntimeError("no usable system font found")
 
 
-def render(text, target_h):
-    """Text to a 1-bit image HEIGHT pixels tall, vertically centred."""
+REF = 200  # reference font size, rendered big then scaled down for cheap antialiasing
+
+
+def render(text, target_h, offset=0):
+    """Text to a 1-bit image HEIGHT pixels tall, centred, shifted by offset rows."""
     lines = text.replace("\\n", "\n").split("\n")
-    # ponytail: render 4x oversized and scale down, cheap antialiasing before thresholding.
-    # White on black because getbbox() crops to NON-zero pixels; inverted at the end.
-    f = font(target_h * 4 // len(lines))
-    big = Image.new("L", (4000, target_h * 4 + 40), 0)
-    ImageDraw.Draw(big).multiline_text((0, 0), "\n".join(lines), font=f, fill=255, spacing=2)
-    box = big.getbbox()
-    if box is None:
+    f = font(REF)
+    spacing = REF // 8 if len(lines) > 1 else 0
+
+    big = Image.new("L", (REF * 40, REF * 3), 0)
+    ImageDraw.Draw(big).multiline_text((0, 0), "\n".join(lines), font=f, fill=255,
+                                       spacing=spacing, align="center")
+    ink = big.getbbox()  # white on black, so this crops to the drawn pixels
+    if ink is None:
         raise ValueError("empty text")
-    crop = big.crop(box)
+    crop = big.crop(ink)
 
     w = max(1, round(crop.width * target_h / crop.height))
     crop = crop.resize((w, target_h), Image.LANCZOS)
 
     out = Image.new("L", (w + 2 * MARGIN, HEIGHT), 0)
-    out.paste(crop, (MARGIN, (HEIGHT - target_h) // 2))
+    y = max(0, min(HEIGHT - target_h, (HEIGHT - target_h) // 2 + offset))
+    out.paste(crop, (MARGIN, y))
     return out.point(lambda p: 0 if p > 96 else 255, mode="1")
 
 
-def build(text, size):
+def calibration():
+    """Three bars: top, middle and bottom of the printable band.
+
+    Tells apart a rendering bug from the printer dropping rows. If all three come out
+    evenly spaced, the 30 px map onto the head correctly and OFFSET should stay 0.
+    """
+    img = Image.new("L", (200, HEIGHT), 0)
+    d = ImageDraw.Draw(img)
+    for y in (0, (HEIGHT - 3) // 2, HEIGHT - 3):
+        d.rectangle([0, y, 199, y + 2], fill=255)
+    return convert_image_to_canvas(img.point(lambda p: 0 if p > 96 else 255, mode="1")).stretch(2)
+
+
+def height_px(size):
+    """Size name or an explicit pixel height, clamped to what the print head can do."""
+    if size in SIZES:
+        return SIZES[size]
+    return max(6, min(HEIGHT, int(size)))
+
+
+def build(text, size, offset=0):
     """Text to a printable Canvas. The 2x stretch is required by the printer."""
-    return convert_image_to_canvas(render(text, SIZES[size])).stretch(2)
+    return convert_image_to_canvas(render(text, height_px(size), offset)).stretch(2)
 
 
 def mm(canvas):
     return canvas.width / DPI * 25.4
 
 
-async def send(canvas, copies):
+async def send(canvas):
     printers = await discover_printers(max_timeout=15)
     if not printers:
         raise RuntimeError("no printer found, is it switched on and in range?")
     printer = printers[0]
     await printer.connect()
     try:
-        for _ in range(copies):
-            res = await printer.print(canvas)
-            if res not in (Result.SUCCESS, Result.SUCCESS_LOW_BATTERY):
-                raise RuntimeError(ERRORS.get(res, res.name))
+        res = await printer.print(canvas)
     finally:
         await printer.disconnect()
+    if res not in (Result.SUCCESS, Result.SUCCESS_LOW_BATTERY):
+        raise RuntimeError(ERRORS.get(res, res.name))
     return res
 
 
+def ink_rows(img):
+    """Row indices that carry ink, used to check where the text sits vertically."""
+    px = img.convert("L").load()
+    return [y for y in range(img.height)
+            if any(px[x, y] == 0 for x in range(img.width))]
+
+
 def autotest():
-    """Guards that label width comes from the text, not from the scratch buffer."""
     one, ten = render("A", 30).width, render("A" * 10, 30).width
+    # Width must follow the text, not the scratch buffer.
     assert one < ten < one * 12, (one, ten)
     assert ten < 40 * 10 + 2 * MARGIN, ten  # roughly a glyph per 30x30 px, no empty tail
     assert render("Aa", 16).width < render("Aa", 30).width
     assert mm(build("A" * 10, "s")) < mm(build("A" * 10, "l"))
+
+    # Text below full height sits in the middle of the band, equal blank rows either side.
+    rows = ink_rows(render("HH", 16))
+    assert abs(rows[0] - (HEIGHT - 1 - rows[-1])) <= 1, rows
+
+    # The offset knob moves it and stays inside the band.
+    assert ink_rows(render("HH", 16, offset=-4))[0] < rows[0]
+    assert ink_rows(render("HH", 16, offset=99))[-1] == HEIGHT - 1
+
+    # Two lines are centred against each other: the short line sits mid width, not hard left.
+    img = render("MMMMMM\\nI", 30)
+    px = img.convert("L").load()
+    cols = [x for x in range(img.width)
+            if any(px[x, y] == 0 for y in range(img.height // 2, img.height))]
+    assert abs(cols[0] - (img.width - 1 - cols[-1])) <= 2, (cols[0], cols[-1], img.width)
+
+    # Explicit pixel heights are honoured and clamped to the print head.
+    assert height_px(12) == 12 and height_px(99) == HEIGHT and height_px("l") == 30
     print("ok")
 
 
@@ -111,13 +160,17 @@ def ui():
     frm = ttk.Frame(root, padding=16)
     frm.grid(sticky="nsew")
 
-    text, size, copies = tk.StringVar(), tk.StringVar(value="l"), tk.IntVar(value=1)
+    text, size, custom = tk.StringVar(), tk.StringVar(value="l"), tk.IntVar(value=30)
     info, status = tk.StringVar(value="\u2014"), tk.StringVar(value="ready")
 
+    def chosen():
+        return custom.get() if size.get() == "custom" else size.get()
+
     def refresh(*_):
+        spin.state(["!disabled"] if size.get() == "custom" else ["disabled"])
         try:
-            info.set(f"\u2248 {mm(build(text.get(), size.get())):.0f} mm of tape")
-        except (ValueError, RuntimeError):
+            info.set(f"\u2248 {mm(build(text.get(), chosen())):.0f} mm of tape")
+        except (ValueError, RuntimeError, tk.TclError):
             info.set("\u2014")
 
     def done(msg, ok):
@@ -132,11 +185,11 @@ def ui():
             return
         btn.state(["disabled"])
         status.set("looking for printer\u2026")
-        canvas, n = build(text.get(), size.get()), copies.get()
+        canvas = build(text.get(), chosen())
 
         def work():
             try:
-                res = asyncio.run(send(canvas, n))
+                res = asyncio.run(send(canvas))
                 low = res is Result.SUCCESS_LOW_BATTERY
                 root.after(0, done, "printed" + (", batteries almost flat" if low else ""), True)
             except Exception as e:  # BLE throws all sorts
@@ -152,16 +205,23 @@ def ui():
     for i, (key, label) in enumerate([("s", "small"), ("m", "medium"), ("l", "large")]):
         ttk.Radiobutton(frm, text=label, value=key, variable=size,
                         command=refresh).grid(row=1, column=i, sticky="w")
-    ttk.Spinbox(frm, from_=1, to=20, width=3, textvariable=copies,
-                justify="center").grid(row=1, column=3, sticky="e")
+    ttk.Radiobutton(frm, text="exact", value="custom", variable=size,
+                    command=refresh).grid(row=2, column=0, sticky="w", pady=(4, 0))
+    spin = ttk.Spinbox(frm, from_=6, to=HEIGHT, width=4, textvariable=custom,
+                       justify="center", command=refresh)
+    spin.grid(row=2, column=1, sticky="w", pady=(4, 0))
+    spin.bind("<KeyRelease>", refresh)
+    ttk.Label(frm, text=f"px of {HEIGHT}", foreground="gray").grid(row=2, column=2,
+                                                                  columnspan=2, sticky="w")
 
-    ttk.Label(frm, textvariable=info).grid(row=2, column=0, columnspan=4, sticky="w", pady=(12, 0))
+    ttk.Label(frm, textvariable=info).grid(row=3, column=0, columnspan=4, sticky="w", pady=(12, 0))
     btn = ttk.Button(frm, text="Print", command=do_print, default="active")
-    btn.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(12, 8))
-    ttk.Label(frm, textvariable=status, foreground="gray").grid(row=4, column=0, columnspan=4, sticky="w")
+    btn.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(12, 8))
+    ttk.Label(frm, textvariable=status, foreground="gray").grid(row=5, column=0, columnspan=4, sticky="w")
 
     for c in range(4):
         frm.columnconfigure(c, weight=1)
+    refresh()
     root.resizable(False, False)
     entry.focus_set()
     root.mainloop()
@@ -172,30 +232,38 @@ def main():
     ap = argparse.ArgumentParser(
         prog="letratag",
         description="Print a text label on a DYMO LetraTag LT-200B.",
-        epilog=r"example: letratag -s l -n 3 'NW2.2/+1/VEL01/N'   (\n starts a second line)",
+        epilog=r"example: letratag -s 24 'NW2.2/+1/VEL01/N'   (\n starts a second line)",
     )
     ap.add_argument("text", nargs="?", help="label text, omit to open the window")
-    ap.add_argument("-s", "--size", choices=list(SIZES), default="l",
-                    help="s=small, m=medium, l=large (default)")
-    ap.add_argument("-n", "--copies", type=int, default=1)
+    ap.add_argument("-s", "--size", default="l", metavar="SIZE",
+                    help=f"s=small, m=medium, l=large (default), or a height in pixels up to {HEIGHT}")
     ap.add_argument("-p", "--preview", action="store_true",
                     help="draw the label in the terminal instead of printing it")
+    ap.add_argument("-y", "--offset", type=int, default=0, metavar="ROWS",
+                    help="shift the text up (negative) or down inside the printable band")
+    ap.add_argument("--calibrate", action="store_true",
+                    help="print a bar at the top, middle and bottom of the printable band")
     ap.add_argument("--autotest", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("-V", "--version", action="version", version=VERSION)
     a = ap.parse_args()
 
     if a.autotest:
         return autotest()
-    if not a.text:
+    if a.calibrate:
+        canvas = calibration()
+    elif not a.text:
         return ui()
-
-    canvas = build(a.text, a.size)
+    else:
+        try:
+            canvas = build(a.text, a.size, a.offset)
+        except ValueError as e:
+            ap.error(str(e))
     print(f"label: {mm(canvas):.0f} mm")
     if a.preview:
         print(canvas.text())
         return 0
     try:
-        print(asyncio.run(send(canvas, a.copies)).name)
+        print(asyncio.run(send(canvas)).name)
         return 0
     except RuntimeError as e:
         print(e, file=sys.stderr)

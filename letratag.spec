@@ -14,7 +14,7 @@ if sys.platform == "darwin":
         name="LetraTag Print.app",
         bundle_identifier="com.github.rykat07.letratag",
         info_plist={
-            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleShortVersionString": "1.1.0",
             "LSMinimumSystemVersion": "11.0",
             "NSHighResolutionCapable": True,
             # Without these macOS kills Bluetooth access with no visible error.
