@@ -49,7 +49,12 @@ REF = 200  # reference font size, rendered big then scaled down for cheap antial
 
 
 def render(text, target_h, offset=0):
-    """Text to a 1-bit image HEIGHT pixels tall, centred, shifted by offset rows."""
+    """Text to a 1-bit image HEIGHT pixels tall, top aligned, shifted by offset rows.
+
+    Top, not centred: the printable band sits low on the 12 mm tape, so anything shorter
+    than the full band looks better pushed to the top of it. Measure yours with
+    --calibrate and correct with offset if it differs.
+    """
     lines = text.replace("\\n", "\n").split("\n")
     f = font(REF)
     spacing = REF // 8 if len(lines) > 1 else 0
@@ -66,8 +71,7 @@ def render(text, target_h, offset=0):
     crop = crop.resize((w, target_h), Image.LANCZOS)
 
     out = Image.new("L", (w + 2 * MARGIN, HEIGHT), 0)
-    y = max(0, min(HEIGHT - target_h, (HEIGHT - target_h) // 2 + offset))
-    out.paste(crop, (MARGIN, y))
+    out.paste(crop, (MARGIN, max(0, min(HEIGHT - target_h, offset))))
     return out.point(lambda p: 0 if p > 96 else 255, mode="1")
 
 
@@ -130,12 +134,12 @@ def autotest():
     assert render("Aa", 16).width < render("Aa", 30).width
     assert mm(build("A" * 10, "s")) < mm(build("A" * 10, "l"))
 
-    # Text below full height sits in the middle of the band, equal blank rows either side.
+    # Short text hugs the top of the band, the printable band already sits low on the tape.
     rows = ink_rows(render("HH", 16))
-    assert abs(rows[0] - (HEIGHT - 1 - rows[-1])) <= 1, rows
+    assert rows[0] == 0, rows
 
-    # The offset knob moves it and stays inside the band.
-    assert ink_rows(render("HH", 16, offset=-4))[0] < rows[0]
+    # The offset knob pushes it down and stays inside the band.
+    assert ink_rows(render("HH", 16, offset=4))[0] == 4
     assert ink_rows(render("HH", 16, offset=99))[-1] == HEIGHT - 1
 
     # Two lines are centred against each other: the short line sits mid width, not hard left.
@@ -240,7 +244,7 @@ def main():
     ap.add_argument("-p", "--preview", action="store_true",
                     help="draw the label in the terminal instead of printing it")
     ap.add_argument("-y", "--offset", type=int, default=0, metavar="ROWS",
-                    help="shift the text up (negative) or down inside the printable band")
+                    help="push the text down inside the printable band, in rows")
     ap.add_argument("--calibrate", action="store_true",
                     help="print a bar at the top, middle and bottom of the printable band")
     ap.add_argument("--autotest", action="store_true", help=argparse.SUPPRESS)

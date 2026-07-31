@@ -38,6 +38,9 @@ Switch the printer on, type the text, pick a size, click **Print** (or press Ent
 The `≈ 42 mm of tape` line tells you how much tape a label will eat before any of it
 comes out.
 
+Sizes are `small`, `medium` and `large`, or pick `exact` and set the height in pixels
+yourself, anywhere from 6 up to the 30 the print head has.
+
 ### When nothing comes out
 
 | What you see | Cause |
@@ -54,18 +57,37 @@ height at 200 DPI. The `large` size fills all of it, there is no more to be had,
 official app is bound by exactly the same limit. The blank margins above and below the
 text cannot be removed.
 
+That band also sits **low on the tape**, not in the middle of it, and no software can move
+it: the head only covers those 30 rows. Text shorter than the full band is therefore pushed
+to the top of the band rather than centred in it, which is as high up the tape as it goes.
+
+Check where the band lands on your printer:
+
+```
+letratag --calibrate
+```
+
+That prints three bars, at the top, middle and bottom of the printable band. Evenly spaced
+bars mean the 30 rows map onto the head correctly. If they are not, `-y N` pushes the text
+down by N rows.
+
 ## Command line
 
 The same binary works as a CLI when given arguments:
 
 ```
-letratag "NW2.2/+1/VEL01/N"      # print, large size
-letratag -s s -n 3 "CO2 room 4"  # small, three copies
-letratag -p "test"               # draw it in the terminal, print nothing
-letratag                         # open the window
+letratag "NW2.2/+1/VEL01/N"    # print, large size
+letratag -s s "CO2 room 4"     # small
+letratag -s 24 "CO2 room 4"    # exactly 24 px tall, out of 30
+letratag -p "test"             # draw it in the terminal, print nothing
+letratag                       # open the window
 ```
 
-`\n` in the text starts a second line, both lines share the same 30 px.
+`\n` in the text starts a second line, both lines share the same 30 px and are centred
+against each other.
+
+There is no copies option on purpose. The tape gets cut by hand between labels, so a second
+copy is one more click either way.
 
 ## Build
 
