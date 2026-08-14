@@ -1,6 +1,6 @@
 [project]
 name = "letratag-print"
-version = "1.1.0"
+version = "1.2.0"
 description = "Text labels on a DYMO LetraTag LT-200B from macOS and Windows"
 requires-python = ">=3.11"
 dependencies = ["dymo-bluetooth", "pillow"]

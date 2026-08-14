@@ -41,6 +41,13 @@ comes out.
 Sizes are `small`, `medium` and `large`, or pick `exact` and set the height in pixels
 yourself, anywhere from 6 up to the 30 the print head has.
 
+### Several labels at once
+
+A semicolon starts a new label. `1S1;1S2;1S3` comes out as one strip with a blank gap
+between each, wide enough to cut with scissors. Two semicolons make a wider gap, so
+`1S1;;1S2` if you want more room, and the readout shows the total tape and label count
+before you commit to it.
+
 ### When nothing comes out
 
 | What you see | Cause |
@@ -77,6 +84,8 @@ The same binary works as a CLI when given arguments:
 
 ```
 letratag "NW2.2/+1/VEL01/N"    # print, large size
+letratag 1S1 1S2 1S3           # one strip, gaps to cut between
+letratag -g 15 1S1 1S2         # wider gaps, in millimetres
 letratag -s s "CO2 room 4"     # small
 letratag -s 24 "CO2 room 4"    # exactly 24 px tall, out of 30
 letratag -p "test"             # draw it in the terminal, print nothing
@@ -87,7 +96,7 @@ letratag                       # open the window
 against each other.
 
 There is no copies option on purpose. The tape gets cut by hand between labels, so a second
-copy is one more click either way.
+copy is one more click either way. Repeat the label instead: `letratag 1S1 1S1 1S1`.
 
 ## Build
 

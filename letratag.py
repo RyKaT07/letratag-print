@@ -7,11 +7,13 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 from dymo_bluetooth import Result, convert_image_to_canvas, discover_printers
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 HEIGHT = 30  # full printable height in pixels
 SIZES = {"s": 16, "m": 22, "l": 30}  # target text height in pixels
 MARGIN = 8  # blank margin on both ends (px)
 DPI = 200
+SEPARATOR = ";"  # one per gap: "1S1;1S2" prints both with room to cut between
+GAP_MM = 8  # blank tape per separator, wide enough for scissors
 FONTS = {
     "darwin": [
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -95,9 +97,34 @@ def height_px(size):
     return max(6, min(HEIGHT, int(size)))
 
 
-def build(text, size, offset=0):
+def mm_to_px(value):
+    """Millimetres of tape to image columns. Halved, the canvas gets stretched 2x later."""
+    return round(value * DPI / 25.4 / 2)
+
+
+def strip(text, target_h, offset=0, gap_mm=GAP_MM):
+    """One continuous tape holding every label in the text, blank gaps between them."""
+    parts = [render(p, target_h, offset) if p.strip() else None
+             for p in text.split(SEPARATOR)]
+    if all(p is None for p in parts):
+        raise ValueError("empty text")
+
+    gap = mm_to_px(gap_mm)
+    out = Image.new("1", (sum(p.width for p in parts if p) + gap * (len(parts) - 1),
+                          HEIGHT), 1)
+    x = 0
+    for i, part in enumerate(parts):
+        if part:
+            out.paste(part, (x, 0))
+            x += part.width
+        if i < len(parts) - 1:
+            x += gap
+    return out
+
+
+def build(text, size, offset=0, gap_mm=GAP_MM):
     """Text to a printable Canvas. The 2x stretch is required by the printer."""
-    return convert_image_to_canvas(render(text, height_px(size), offset)).stretch(2)
+    return convert_image_to_canvas(strip(text, height_px(size), offset, gap_mm)).stretch(2)
 
 
 def mm(canvas):
@@ -151,6 +178,13 @@ def autotest():
 
     # Explicit pixel heights are honoured and clamped to the print head.
     assert height_px(12) == 12 and height_px(99) == HEIGHT and height_px("l") == 30
+
+    # A separator adds one gap, two separators add two, and neither loses a label.
+    gap = mm_to_px(GAP_MM)
+    solo, pair = strip("1S1", 30).width, strip("1S1;1S1", 30).width
+    assert pair == solo * 2 + gap, (solo, pair, gap)
+    assert strip("1S1;;1S1", 30).width == solo * 2 + gap * 2
+    assert strip(";1S1", 30).width == solo + gap  # leading gap is allowed on purpose
     print("ok")
 
 
@@ -173,7 +207,9 @@ def ui():
     def refresh(*_):
         spin.state(["!disabled"] if size.get() == "custom" else ["disabled"])
         try:
-            info.set(f"\u2248 {mm(build(text.get(), chosen())):.0f} mm of tape")
+            length = mm(build(text.get(), chosen()))
+            n = len([p for p in text.get().split(SEPARATOR) if p.strip()])
+            info.set(f"\u2248 {length:.0f} mm of tape" + (f", {n} labels" if n > 1 else ""))
         except (ValueError, RuntimeError, tk.TclError):
             info.set("\u2014")
 
@@ -202,26 +238,30 @@ def ui():
         threading.Thread(target=work, daemon=True).start()
 
     entry = ttk.Entry(frm, textvariable=text, width=30, font=("Helvetica", 18))
-    entry.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 12))
+    entry.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 2))
     entry.bind("<Return>", do_print)
     text.trace_add("write", refresh)
+    ttk.Label(frm, text=f"1S1{SEPARATOR}1S2 prints both with a gap to cut, "
+                        f"{SEPARATOR}{SEPARATOR} makes it wider",
+              foreground="gray").grid(row=1, column=0, columnspan=4, sticky="w",
+                                      pady=(0, 10))
 
     for i, (key, label) in enumerate([("s", "small"), ("m", "medium"), ("l", "large")]):
         ttk.Radiobutton(frm, text=label, value=key, variable=size,
-                        command=refresh).grid(row=1, column=i, sticky="w")
+                        command=refresh).grid(row=2, column=i, sticky="w")
     ttk.Radiobutton(frm, text="exact", value="custom", variable=size,
-                    command=refresh).grid(row=2, column=0, sticky="w", pady=(4, 0))
+                    command=refresh).grid(row=3, column=0, sticky="w", pady=(4, 0))
     spin = ttk.Spinbox(frm, from_=6, to=HEIGHT, width=4, textvariable=custom,
                        justify="center", command=refresh)
-    spin.grid(row=2, column=1, sticky="w", pady=(4, 0))
+    spin.grid(row=3, column=1, sticky="w", pady=(4, 0))
     spin.bind("<KeyRelease>", refresh)
-    ttk.Label(frm, text=f"px of {HEIGHT}", foreground="gray").grid(row=2, column=2,
+    ttk.Label(frm, text=f"px of {HEIGHT}", foreground="gray").grid(row=3, column=2,
                                                                   columnspan=2, sticky="w")
 
-    ttk.Label(frm, textvariable=info).grid(row=3, column=0, columnspan=4, sticky="w", pady=(12, 0))
+    ttk.Label(frm, textvariable=info).grid(row=4, column=0, columnspan=4, sticky="w", pady=(12, 0))
     btn = ttk.Button(frm, text="Print", command=do_print, default="active")
-    btn.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(12, 8))
-    ttk.Label(frm, textvariable=status, foreground="gray").grid(row=5, column=0, columnspan=4, sticky="w")
+    btn.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(12, 8))
+    ttk.Label(frm, textvariable=status, foreground="gray").grid(row=6, column=0, columnspan=4, sticky="w")
 
     for c in range(4):
         frm.columnconfigure(c, weight=1)
@@ -236,15 +276,20 @@ def main():
     ap = argparse.ArgumentParser(
         prog="letratag",
         description="Print a text label on a DYMO LetraTag LT-200B.",
-        epilog=r"example: letratag -s 24 'NW2.2/+1/VEL01/N'   (\n starts a second line)",
+        epilog=r"example: letratag 1S1 1S2 1S3   (one strip, gaps to cut between)",
     )
-    ap.add_argument("text", nargs="?", help="label text, omit to open the window")
+    ap.add_argument("text", nargs="*",
+                    help=f"label text, omit to open the window. Several labels print on one "
+                         f"strip with a gap between, either as separate arguments or "
+                         f"separated by '{SEPARATOR}'")
     ap.add_argument("-s", "--size", default="l", metavar="SIZE",
                     help=f"s=small, m=medium, l=large (default), or a height in pixels up to {HEIGHT}")
     ap.add_argument("-p", "--preview", action="store_true",
                     help="draw the label in the terminal instead of printing it")
     ap.add_argument("-y", "--offset", type=int, default=0, metavar="ROWS",
                     help="push the text down inside the printable band, in rows")
+    ap.add_argument("-g", "--gap", type=float, default=GAP_MM, metavar="MM",
+                    help=f"blank tape per separator, in millimetres (default {GAP_MM})")
     ap.add_argument("--calibrate", action="store_true",
                     help="print a bar at the top, middle and bottom of the printable band")
     ap.add_argument("--autotest", action="store_true", help=argparse.SUPPRESS)
@@ -259,7 +304,7 @@ def main():
         return ui()
     else:
         try:
-            canvas = build(a.text, a.size, a.offset)
+            canvas = build(SEPARATOR.join(a.text), a.size, a.offset, a.gap)
         except ValueError as e:
             ap.error(str(e))
     print(f"label: {mm(canvas):.0f} mm")
